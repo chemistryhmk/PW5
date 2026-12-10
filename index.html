@@ -1160,6 +1160,7 @@
     let isTestCompleted = false;
     let isRestoring = false;
     let saveBadgeTimer = null;
+    let workStartTime = Date.now();
 
     const varSel = document.getElementById('sel_variant');
     for (let i = 1; i <= 30; i++) {
@@ -1217,6 +1218,7 @@
             const state = {
                 currentStep,
                 isTestCompleted,
+                workStartTime,
                 fields,
                 reportHtml: isTestCompleted ? document.getElementById('report').innerHTML : ""
             };
@@ -1264,6 +1266,7 @@
             if (!state || !state.fields) return false;
 
             isRestoring = true;
+            if (state.workStartTime) workStartTime = state.workStartTime;
             const f = state.fields;
 
             // 1. Відновлюємо варіант та будуємо його завдання
@@ -1625,6 +1628,7 @@
     }
 
     function startWork() {
+        if (!localStorage.getItem(STORAGE_KEY)) workStartTime = Date.now();
         goToStep(1);
     }
 
@@ -1787,7 +1791,12 @@
         $('rep_score').textContent = fmN(total);
         $('rep_bar').style.width = (total / 8 * 100) + '%';
         $('rep_pair').innerHTML = `Підсумок за пару:<br>4 (зошит, виставляє викладач) + ${fmN(total)} = <span style="font-size:1.3rem">${fmN(4 + total)} / 12</span>`;
-        $('rep_meta').innerHTML = `<strong>Студент:</strong> ${esc(v('inp_student_name'))}<br><strong>Група:</strong> ${esc(v('inp_student_group'))}<br><strong>Варіант:</strong> № ${esc(v('sel_variant'))}`;
+        const elapsedSec = Math.max(1, Math.round((Date.now() - (workStartTime || Date.now())) / 1000));
+        const mins = Math.floor(elapsedSec / 60);
+        const secs = elapsedSec % 60;
+        const timeSpentStr = `${mins} хв ${secs} с`;
+
+        $('rep_meta').innerHTML = `<strong>Студент:</strong> ${esc(v('inp_student_name'))}<br><strong>Група:</strong> ${esc(v('inp_student_group'))}<br><strong>Варіант:</strong> № ${esc(v('sel_variant'))}<br><strong>Витрачено часу:</strong> ${timeSpentStr}`;
         $('rep_date').textContent = 'Дата: ' + new Date().toLocaleString('uk-UA');
 
         try {
@@ -1809,7 +1818,7 @@
                     task3Score: t3_pts,
                     task4Score: t4_pts,
                     totalScore: total,
-                    notes: "Здано онлайн (" + fmN(total) + " б.)"
+                    notes: "Здано онлайн (" + fmN(total) + " б.) | Час: " + timeSpentStr
                 })
             }).catch(err => console.error("Помилка відправки:", err));
         } catch (e) {
