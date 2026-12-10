@@ -81,6 +81,23 @@
             opacity: 0.92;
         }
 
+        .header-badges {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .autosave-badge {
+            font-size: 0.8rem;
+            background: rgba(22, 163, 74, 0.28);
+            border: 1px solid rgba(134, 239, 172, 0.5);
+            color: #dcfce7;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-weight: 600;
+        }
+
         .step-progress {
             display: flex;
             background: #e2e8f0;
@@ -494,8 +511,11 @@
             <h1>ХАРКІВСЬКИЙ МАШИНОБУДІВНИЙ ФАХОВИЙ КОЛЕДЖ</h1>
             <div class="subtitle">Практична робота № 5 • Ненасичені вуглеводні • Викладач-методист: Ольховська С. О.</div>
         </div>
-        <div id="top_student_badge" style="font-size: 0.85rem; background: rgba(255,255,255,0.18); padding: 5px 10px; border-radius: 6px;">
-            Варіант: <strong id="top_var_num">№ 1</strong>
+        <div class="header-badges">
+            <span class="autosave-badge no-print" id="autosave_status">💾 Автозбереження активне</span><button type="button" class="no-print" onclick="resetDraft()" title="Очистити збережені відповіді та почати заново" style="background:rgba(255,255,255,0.18);color:#fff;border:1px solid rgba(255,255,255,0.35);border-radius:6px;padding:4px 8px;font-size:0.78rem;cursor:pointer;">↺ Скинути</button>
+            <div id="top_student_badge" style="font-size: 0.85rem; background: rgba(255,255,255,0.18); padding: 5px 10px; border-radius: 6px;">
+                Варіант: <strong id="top_var_num">№ 1</strong>
+            </div>
         </div>
     </div>
 
@@ -541,7 +561,10 @@
                 <p>• <strong>4 бали</strong> нараховуються викладачем за роботу під час коментованого розбору завдань у зошиті.</p>
                 <p style="margin-top: 6px;">• <strong>8 балів</strong> — за самостійне інтерактивне виконання за індивідуальним варіантом (по 2 бали за кожне із 4 завдань).</p>
                 <p style="margin-top: 8px; font-size: 0.95rem;"><strong>Загальний результат: 12 балів.</strong></p>
-                <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 10px; margin-top: 12px; border-radius: 4px; color: #b91c1c; font-weight: 600; font-size: 0.85rem;">
+                <div style="background: #ecfdf5; border-left: 4px solid #16a34a; padding: 10px; margin-top: 12px; border-radius: 4px; color: #166534; font-weight: 600; font-size: 0.85rem;">
+                    Усі введені відповіді автоматично зберігаються у пам'яті браузера. Якщо зникне світло або інтернет, після повторного відкриття сторінки ваші записи відновляться.
+                </div>
+                <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 10px; margin-top: 8px; border-radius: 4px; color: #b91c1c; font-weight: 600; font-size: 0.85rem;">
                     Увага: копіювання та вставлення тексту вимкнено. Після завершення роботи та підтвердження оцінки можливість виправляти відповіді блокується.
                 </div>
             </div>
@@ -843,6 +866,7 @@
 
 <script>
     const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby08_8PQKfKEbJkG6BDONF8i5s-KSlRYOLkwfqMwIPzd_pvFKP9T9qoJKS6bzsm44RC/exec";
+    const STORAGE_KEY = "khmk_chem_pr5_autosave_v1";
 
     // Генерація SVG-зображення структурної формули з підтримкою одинарних, подвійних та потрійних зв'язків
     function createAlignedSvg(mainChain, bonds, topRads, botRads, given) {
@@ -1134,6 +1158,8 @@
     let currentStep = 0;
     let activeVarData = null;
     let isTestCompleted = false;
+    let isRestoring = false;
+    let saveBadgeTimer = null;
 
     const varSel = document.getElementById('sel_variant');
     for (let i = 1; i <= 30; i++) {
@@ -1142,6 +1168,178 @@
         opt.textContent = `Варіант № ${i}`;
         varSel.appendChild(opt);
     }
+
+    // Перевірка доступності localStorage та резервне сховище window.name
+    function isStorageAvailable() {
+        try {
+            const testKey = "__test_ls__";
+            localStorage.setItem(testKey, "1");
+            localStorage.removeItem(testKey);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    const HAS_LS = isStorageAvailable();
+
+    function writeRawStorage(jsonStr) {
+        try { window.name = "PR5_STATE:" + jsonStr; } catch (e) {}
+        if (HAS_LS) {
+            try { localStorage.setItem(STORAGE_KEY, jsonStr); return true; } catch (e) {}
+        }
+        return false;
+    }
+
+    function readRawStorage() {
+        if (HAS_LS) {
+            try {
+                const v = localStorage.getItem(STORAGE_KEY);
+                if (v) return v;
+            } catch (e) {}
+        }
+        try {
+            if (window.name && window.name.startsWith("PR5_STATE:")) {
+                return window.name.slice("PR5_STATE:".length);
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    // Функції автозбереження у localStorage
+    function saveState() {
+        if (isRestoring) return;
+        try {
+            const fields = {};
+            document.querySelectorAll('input, select, textarea').forEach(el => {
+                if (el.id) fields[el.id] = el.value;
+            });
+            const state = {
+                currentStep,
+                isTestCompleted,
+                fields,
+                reportHtml: isTestCompleted ? document.getElementById('report').innerHTML : ""
+            };
+            const serialized = JSON.stringify(state);
+            const savedToDisk = writeRawStorage(serialized);
+
+            const badge = document.getElementById('autosave_status');
+            if (badge) {
+                if (!HAS_LS) {
+                    badge.style.background = "rgba(220, 38, 38, 0.35)";
+                    badge.style.borderColor = "rgba(254, 202, 202, 0.7)";
+                    badge.textContent = "⚠ Відкрийте у Chrome (браузер блокує пам'ять)";
+                } else if (savedToDisk) {
+                    badge.textContent = "✓ Збережено о " + new Date().toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                    clearTimeout(saveBadgeTimer);
+                    saveBadgeTimer = setTimeout(() => {
+                        badge.textContent = "💾 Автозбереження активне";
+                    }, 2500);
+                }
+            }
+        } catch (e) {
+            console.warn("Помилка автозбереження:", e);
+        }
+    }
+
+    function resetDraft() {
+        if (!confirm("Очистити всі збережені відповіді та почати роботу заново?")) return;
+        try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+        try { window.name = ""; } catch (e) {}
+        location.reload();
+    }
+
+    function restoreState() {
+        const badge = document.getElementById('autosave_status');
+        if (!HAS_LS && badge) {
+            badge.style.background = "rgba(220, 38, 38, 0.35)";
+            badge.style.borderColor = "rgba(254, 202, 202, 0.7)";
+            badge.textContent = "⚠ Відкрийте у Chrome (браузер блокує пам'ять)";
+        }
+
+        try {
+            const raw = readRawStorage();
+            if (!raw) return false;
+            const state = JSON.parse(raw);
+            if (!state || !state.fields) return false;
+
+            isRestoring = true;
+            const f = state.fields;
+
+            // 1. Відновлюємо варіант та будуємо його завдання
+            const vNum = parseInt(f['sel_variant']) || 1;
+            document.getElementById('sel_variant').value = String(vNum);
+            document.getElementById('top_var_num').textContent = `№ ${vNum}`;
+            activeVarData = getVarObj(vNum);
+            loadCurrentVariantData();
+
+            // 2. Перебудовуємо ланцюги в Завданні 2 під збережену довжину
+            if (f['t2_len_select_a']) {
+                document.getElementById('t2_len_select_a').value = f['t2_len_select_a'];
+                rebuildChain('a');
+            }
+            if (f['t2_len_select_b']) {
+                document.getElementById('t2_len_select_b').value = f['t2_len_select_b'];
+                rebuildChain('b');
+            }
+
+            // 3. Відновлюємо значення всіх полів вводу (включно з Завданням 1, 2, 3, 4)
+            Object.keys(f).forEach(id => {
+                const el = document.getElementById(id);
+                if (el && id !== 'sel_variant' && id !== 't2_len_select_a' && id !== 't2_len_select_b') {
+                    el.value = f[id];
+                }
+            });
+
+            // 4. Оновлюємо SVG-попередній перегляд, одиниці вимірювання та обчислення
+            updateLivePreview('a');
+            updateLivePreview('b');
+            document.getElementById('t4_co2_unit').textContent = document.getElementById('t4_co2_type').value === 'V' ? 'л' : 'г';
+            ['t4_e_mr', 't4_e_nv', 't4_e_nc', 't4_e_nh', 't4_e_x', 't4_e_y', 't4_e_chk'].forEach(showExpr);
+
+            checkRegistration();
+
+            // 5. Перемикаємо екран без перезапису збереженого стану (isRestoring ще true)
+            if (state.isTestCompleted) {
+                isTestCompleted = true;
+                if (state.reportHtml) {
+                    const rep = document.getElementById('report');
+                    rep.innerHTML = state.reportHtml;
+                    rep.style.display = 'block';
+                }
+                document.querySelectorAll('input, select, textarea').forEach(el => { el.disabled = true; });
+                document.querySelectorAll('.step-tab').forEach((tb, idx) => { if (idx < 5) tb.classList.add('disabled'); });
+                document.getElementById('check_button_container').style.display = 'none';
+                goToStep(5);
+                document.getElementById('btn_back').disabled = true;
+                document.getElementById('btn_next').disabled = true;
+            } else if (typeof state.currentStep === 'number' && state.currentStep > 0) {
+                goToStep(state.currentStep);
+            }
+
+            isRestoring = false;
+
+            if (badge && HAS_LS && ((f['inp_student_name'] || '').trim() || (f['t1_user_ans_a'] || '').trim())) {
+                badge.textContent = "♻ Дані відновлено";
+            }
+            return true;
+        } catch (e) {
+            isRestoring = false;
+            console.warn("Не вдалося відновити стан:", e);
+            return false;
+        }
+    }
+
+    ['input', 'change', 'keyup', 'blur'].forEach(evt => {
+        document.addEventListener(evt, (e) => {
+            if (e.target && e.target.id !== 'calc_display') saveState();
+        }, true);
+    });
+    window.addEventListener('pagehide', saveState);
+    window.addEventListener('beforeunload', saveState);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') saveState();
+    });
 
     function checkRegistration() {
         if (isTestCompleted) return;
@@ -1180,6 +1378,7 @@
         document.getElementById('top_var_num').textContent = `№ ${vNum}`;
         activeVarData = getVarObj(vNum);
         loadCurrentVariantData();
+        saveState();
     }
 
     function sb(f) {
@@ -1230,6 +1429,7 @@
         el.focus();
         const c = a + pad.length;
         el.setSelectionRange(c, c);
+        saveState();
     }
 
     document.getElementById('t4_co2_type').addEventListener('change', function () {
@@ -1345,18 +1545,19 @@
             node.innerHTML = `<select class="c-slot-select" id="sub_${type}_top_${i}">${SLOT}</select>
                 <div class="c-main-atom"><span class="c-idx">${i}</span><select class="c-h-select" id="main_${type}_c_${i}"><option value="">?</option><option value="CH3">CH3</option><option value="CH2">CH2</option><option value="CH">CH</option><option value="C">C</option></select></div>
                 <select class="c-slot-select" id="sub_${type}_bot_${i}">${SLOT}</select>`;
-            node.querySelectorAll('select').forEach(e => e.onchange = () => updateLivePreview(type));
+            node.querySelectorAll('select').forEach(e => e.onchange = () => { updateLivePreview(type); saveState(); });
             container.appendChild(node);
             if (i < len) {
                 const bSel = document.createElement('select');
                 bSel.className = 'c-bond-select';
                 bSel.id = `bond_${type}_${i}`;
                 bSel.innerHTML = BOND_OPT;
-                bSel.onchange = () => updateLivePreview(type);
+                bSel.onchange = () => { updateLivePreview(type); saveState(); };
                 container.appendChild(bSel);
             }
         }
         updateLivePreview(type);
+        saveState();
     }
 
     function updateLivePreview(type) {
@@ -1415,6 +1616,7 @@
         document.getElementById('btn_back').disabled = currentStep === 0 || isTestCompleted;
         document.getElementById('btn_next').textContent = currentStep === 5 ? 'Завершити' : 'Далі →';
         document.getElementById('screen_indicator').textContent = `Екран ${currentStep + 1} з 6`;
+        saveState();
         window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -1621,9 +1823,12 @@
         $('check_button_container').style.display = 'none';
         $('btn_back').disabled = true;
         $('btn_next').disabled = true;
+        saveState();
     }
 
-    onVariantChange();
+    if (!restoreState()) {
+        onVariantChange();
+    }
 </script>
 </body>
 </html>
